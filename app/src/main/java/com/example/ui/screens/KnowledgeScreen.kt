@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -77,6 +78,10 @@ import com.example.model.KnowledgeTopic
 import com.example.model.SchoolLevel
 import com.example.model.Subject
 import com.example.model.UserProfile
+import com.example.ui.components.NetworkStatusBadge
+import com.example.ui.components.WebSourcesCard
+import com.example.ui.components.rememberIsTvDevice
+import com.example.ui.components.tvFocusHighlight
 import com.example.viewmodel.OnlineSyncState
 import com.example.viewmodel.StudyFilterState
 
@@ -88,13 +93,14 @@ fun KnowledgeScreen(
     onlineSync: OnlineSyncState,
     curriculumRepo: CurriculumRepository,
     onSelectLevel: (SchoolLevel) -> Unit,
+    onSelectGrade: (Int?) -> Unit,
     onSelectSubject: (Subject?) -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenTopic: (KnowledgeTopic?) -> Unit,
     onStartDailyChallenge: (Int) -> Unit,
-    onGoToFlashcards: (SchoolLevel, Subject) -> Unit,
-    onStartSubjectPractice: (Subject, SchoolLevel) -> Unit,
-    onSyncOnline: (Subject?, String) -> Unit,
+    onGoToFlashcards: (SchoolLevel, Int?, Subject) -> Unit,
+    onStartSubjectPractice: (Subject, SchoolLevel, Int?) -> Unit,
+    onSyncOnline: (Int, Subject?, String) -> Unit,
     onClearSyncError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,26 +113,47 @@ fun KnowledgeScreen(
             TopicDetailView(
                 topic = openedTopic,
                 onBack = { onOpenTopic(null) },
-                onPracticeFlashcards = { onGoToFlashcards(openedTopic.level, openedTopic.subject) },
-                onPracticeQuiz = { onStartSubjectPractice(openedTopic.subject, openedTopic.level) },
+                onPracticeFlashcards = {
+                    val g = openedTopic.gradeRange.first.takeIf { it == openedTopic.gradeRange.last }
+                    onGoToFlashcards(openedTopic.level, g, openedTopic.subject)
+                },
+                onPracticeQuiz = {
+                    val g = filters.selectedGrade?.takeIf { it in openedTopic.gradeRange }
+                        ?: openedTopic.gradeRange.first
+                    onStartSubjectPractice(openedTopic.subject, openedTopic.level, g)
+                },
             )
         } else {
+            val targetSyncGrade = filters.selectedGrade
+                ?: profile.gradeLevel.toInt().takeIf { it in filters.selectedLevel.grades }
+                ?: filters.selectedLevel.grades.first
             val topics = curriculumRepo.getTopics(
                 level = filters.selectedLevel,
+                grade = filters.selectedGrade,
                 subject = filters.selectedSubject,
                 query = filters.searchQuery,
                 cachedTopics = cachedTopics,
             )
-            val onlineCount = cachedTopics.count { it.level == filters.selectedLevel }
-            Box(
+            val onlineCount = cachedTopics.count {
+                it.level == filters.selectedLevel &&
+                    (filters.selectedGrade == null || filters.selectedGrade in it.gradeRange)
+            }
+            val isTvMode = rememberIsTvDevice()
+            BoxWithConstraints(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter,
             ) {
+                val isMultiColumn = isTvMode || maxWidth >= 820.dp
+                val contentMaxWidth = if (isTvMode) 1180.dp else if (isMultiColumn) 980.dp else 720.dp
+
                 LazyColumn(
                     modifier = Modifier
-                        .widthIn(max = 720.dp)
+                        .widthIn(max = contentMaxWidth)
                         .fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = if (isTvMode) 24.dp else 16.dp,
+                        vertical = if (isTvMode) 16.dp else 12.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     item {
@@ -141,10 +168,12 @@ fun KnowledgeScreen(
                     item {
                         OnlineKnowledgeStatusCard(
                             onlineSync = onlineSync,
+                            targetGrade = targetSyncGrade,
                             onlineTopicsCount = onlineCount,
                             selectedSubject = filters.selectedSubject,
+                            isTvMode = isTvMode,
                             onRefreshOnline = {
-                                onSyncOnline(filters.selectedSubject, filters.searchQuery.trim())
+                                onSyncOnline(targetSyncGrade, filters.selectedSubject, filters.searchQuery.trim())
                             },
                             onDismissError = onClearSyncError,
                         )
@@ -181,9 +210,10 @@ fun KnowledgeScreen(
                         item {
                             OnlineQueryPromptCard(
                                 query = filters.searchQuery.trim(),
+                                targetGrade = targetSyncGrade,
                                 isSyncing = onlineSync.isSyncing,
                                 onFetchTopicOnline = {
-                                    onSyncOnline(filters.selectedSubject, filters.searchQuery.trim())
+                                    onSyncOnline(targetSyncGrade, filters.selectedSubject, filters.searchQuery.trim())
                                 },
                             )
                         }
@@ -193,6 +223,14 @@ fun KnowledgeScreen(
                         SchoolLevelSelector(
                             selectedLevel = filters.selectedLevel,
                             onSelectLevel = onSelectLevel,
+                        )
+                    }
+
+                    item {
+                        GradeFilterRow(
+                            selectedLevel = filters.selectedLevel,
+                            selectedGrade = filters.selectedGrade,
+                            onSelectGrade = onSelectGrade,
                         )
                     }
 
@@ -215,7 +253,11 @@ fun KnowledgeScreen(
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
                             Text(
-                                text = filters.selectedLevel.subtitle,
+                                text = if (filters.selectedGrade != null) {
+                                    "Lớp ${filters.selectedGrade} • ${filters.selectedLevel.title}"
+                                } else {
+                                    filters.selectedLevel.subtitle
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -226,15 +268,40 @@ fun KnowledgeScreen(
                         item {
                             EmptyKnowledgeCard(
                                 searchQuery = filters.searchQuery.trim(),
+                                targetGrade = targetSyncGrade,
                                 isSyncing = onlineSync.isSyncing,
                                 onFetchOnline = {
-                                    onSyncOnline(filters.selectedSubject, filters.searchQuery.trim())
+                                    onSyncOnline(targetSyncGrade, filters.selectedSubject, filters.searchQuery.trim())
                                 },
                                 onClearFilters = {
                                     onSearchChange("")
                                     onSelectSubject(null)
+                                    onSelectGrade(null)
                                 }
                             )
+                        }
+                    } else if (isMultiColumn) {
+                        val topicRows = topics.chunked(2)
+                        items(
+                            items = topicRows,
+                            key = { row -> row.joinToString("_") { it.id } },
+                        ) { rowTopics ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                rowTopics.forEach { topic ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        KnowledgeTopicCard(
+                                            topic = topic,
+                                            onClick = { onOpenTopic(topic) },
+                                        )
+                                    }
+                                }
+                                if (rowTopics.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     } else {
                         items(topics, key = { it.id }) { topic ->
@@ -382,7 +449,12 @@ private fun StudentHeaderCard(
                                 contentColor = MaterialTheme.colorScheme.primary,
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("start_daily_challenge_banner_button"),
+                            modifier = Modifier
+                                .tvFocusHighlight(
+                                    shape = RoundedCornerShape(12.dp),
+                                    focusedBorderColor = Color.White,
+                                )
+                                .testTag("start_daily_challenge_banner_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
@@ -448,6 +520,44 @@ private fun SchoolLevelSelector(
 }
 
 @Composable
+private fun GradeFilterRow(
+    selectedLevel: SchoolLevel,
+    selectedGrade: Int?,
+    onSelectGrade: (Int?) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = selectedGrade == null,
+            onClick = { onSelectGrade(null) },
+            label = { Text("Tất cả ${selectedLevel.subtitle}") },
+            modifier = Modifier
+                .tvFocusHighlight(shape = RoundedCornerShape(10.dp), borderWidth = 2.dp)
+                .testTag("grade_chip_all"),
+        )
+        selectedLevel.grades.forEach { grade ->
+            val isSelected = selectedGrade == grade
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectGrade(if (isSelected) null else grade) },
+                label = { Text("Lớp $grade") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .tvFocusHighlight(shape = RoundedCornerShape(10.dp), borderWidth = 2.dp)
+                    .testTag("grade_chip_$grade"),
+            )
+        }
+    }
+}
+
+@Composable
 private fun SubjectFilterRow(
     selectedSubject: Subject?,
     onSelectSubject: (Subject?) -> Unit,
@@ -469,7 +579,9 @@ private fun SubjectFilterRow(
                     modifier = Modifier.size(18.dp),
                 )
             },
-            modifier = Modifier.testTag("subject_chip_all"),
+            modifier = Modifier
+                .tvFocusHighlight(shape = RoundedCornerShape(10.dp), borderWidth = 2.dp)
+                .testTag("subject_chip_all"),
         )
         Subject.entries.forEach { subject ->
             val isSelected = selectedSubject == subject
@@ -489,7 +601,13 @@ private fun SubjectFilterRow(
                     selectedContainerColor = subject.accentColor,
                     selectedLabelColor = Color.White,
                 ),
-                modifier = Modifier.testTag("subject_chip_${subject.id}"),
+                modifier = Modifier
+                    .tvFocusHighlight(
+                        shape = RoundedCornerShape(10.dp),
+                        focusedBorderColor = subject.accentColor,
+                        borderWidth = 2.dp,
+                    )
+                    .testTag("subject_chip_${subject.id}"),
             )
         }
     }
@@ -506,6 +624,10 @@ private fun KnowledgeTopicCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusHighlight(
+                shape = MaterialTheme.shapes.medium,
+                focusedBorderColor = topic.subject.accentColor,
+            )
             .clickable(onClick = onClick)
             .testTag("topic_card_${topic.id}"),
     ) {
@@ -555,13 +677,27 @@ private fun KnowledgeTopicCard(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
-                    if (topic.id.startsWith("online_")) {
+                    if (topic.isAdvanced) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = "Nâng cao",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    if (topic.id.startsWith("online_") || topic.sourceLabel.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                         ) {
                             Text(
-                                text = "Online",
+                                text = topic.sourceLabel.ifBlank { "Online" },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -591,8 +727,10 @@ private fun KnowledgeTopicCard(
 @Composable
 private fun OnlineKnowledgeStatusCard(
     onlineSync: OnlineSyncState,
+    targetGrade: Int,
     onlineTopicsCount: Int,
     selectedSubject: Subject?,
+    isTvMode: Boolean,
     onRefreshOnline: () -> Unit,
     onDismissError: () -> Unit,
 ) {
@@ -605,79 +743,123 @@ private fun OnlineKnowledgeStatusCard(
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (onlineSync.isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.5.dp,
-                        )
+                    NetworkStatusBadge(
+                        isOnline = onlineSync.isOnline,
+                        connectionLabel = onlineSync.connectionLabel,
+                        isSyncing = onlineSync.isSyncing,
+                        isTvMode = isTvMode,
+                    )
+                    val syncModeText = if (onlineSync.autoSyncEnabled) {
+                        "Tự động cập nhật • ${onlineSync.syncIntervalHours}h"
                     } else {
-                        Icon(
-                            imageVector = if (onlineSync.lastSyncedDate.isNotBlank()) {
-                                Icons.Rounded.CloudDone
+                        "Cập nhật thủ công"
+                    }
+                    Text(
+                        text = syncModeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (onlineSync.isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.5.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (onlineSync.lastSyncedDate.isNotBlank()) {
+                                    Icons.Rounded.CloudDone
+                                } else {
+                                    Icons.Rounded.CloudSync
+                                },
+                                contentDescription = "Trạng thái tìm kiếm nguồn mạng",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (onlineSync.isSyncing) {
+                                "Đang gom học liệu từ mạng..."
                             } else {
-                                Icons.Rounded.CloudSync
+                                "Gom kiến thức & bài tập liên tục"
                             },
-                            contentDescription = "Trạng thái đồng bộ online",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        val timeText = onlineSync.formattedLastSyncTime()
+                        val subtitleText = when {
+                            onlineSync.isSyncing && !onlineSync.statusMessage.isNullOrBlank() ->
+                                onlineSync.statusMessage
+                            !onlineSync.isOnline ->
+                                "Đang ngoại tuyến • Đang dùng $onlineTopicsCount bài đã lưu cho Lớp $targetGrade"
+                            !onlineSync.statusMessage.isNullOrBlank() ->
+                                onlineSync.statusMessage
+                            timeText.isNotBlank() ->
+                                "Cập nhật $timeText • $onlineTopicsCount bài online (Lớp $targetGrade)"
+                            else ->
+                                "Kết nối Internet tự động cập nhật cho Lớp $targetGrade"
+                        }
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (onlineSync.isSyncing) {
-                            "Đang cập nhật online..."
-                        } else {
-                            "Kho học liệu cập nhật online"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    val subtitleText = when {
-                        onlineSync.isSyncing && !onlineSync.statusMessage.isNullOrBlank() ->
-                            onlineSync.statusMessage
-                        !onlineSync.statusMessage.isNullOrBlank() ->
-                            onlineSync.statusMessage
-                        onlineSync.lastSyncedDate.isNotBlank() ->
-                            "Đồng bộ ngày ${onlineSync.lastSyncedDate} • $onlineTopicsCount bài online ở cấp này"
-                        else ->
-                            "Tự động bổ sung kiến thức, thẻ & bài tập mới hằng ngày"
+                    FilledTonalButton(
+                        onClick = onRefreshOnline,
+                        enabled = !onlineSync.isSyncing,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .tvFocusHighlight(shape = RoundedCornerShape(12.dp), borderWidth = 2.dp)
+                            .testTag("sync_online_knowledge_button"),
+                    ) {
+                        Text(
+                            text = if (selectedSubject != null) {
+                                "Gom ${selectedSubject.shortName} L$targetGrade"
+                            } else {
+                                "Gom Lớp $targetGrade"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
-                    Text(
-                        text = subtitleText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                FilledTonalButton(
-                    onClick = onRefreshOnline,
-                    enabled = !onlineSync.isSyncing,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("sync_online_knowledge_button"),
-                ) {
-                    Text(
-                        text = if (selectedSubject != null) "Thêm ${selectedSubject.shortName}" else "Cập nhật",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
                 }
             }
+        }
+
+        if (onlineSync.latestSources.isNotEmpty()) {
+            WebSourcesCard(
+                title = "Nguồn giáo dục vừa tổng hợp trên mạng (${onlineSync.latestSources.size})",
+                sources = onlineSync.latestSources,
+            )
         }
 
         if (onlineSync.errorMessage != null) {
@@ -725,6 +907,7 @@ private fun OnlineKnowledgeStatusCard(
 @Composable
 private fun OnlineQueryPromptCard(
     query: String,
+    targetGrade: Int,
     isSyncing: Boolean,
     onFetchTopicOnline: () -> Unit,
 ) {
@@ -744,12 +927,12 @@ private fun OnlineQueryPromptCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Muốn học sâu hơn về \"$query\"?",
+                    text = "Tìm \"$query\" (Lớp $targetGrade) trên mạng?",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Text(
-                    text = "Tổng hợp ngay chuyên đề, flashcard và bài tập online.",
+                    text = "Gom lý thuyết, flashcard và bài tập trắc nghiệm từ nhiều nguồn web.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                 )
@@ -768,7 +951,7 @@ private fun OnlineQueryPromptCard(
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                 } else {
-                    Text("Tổng hợp")
+                    Text("Tìm & gom")
                 }
             }
         }
@@ -778,6 +961,7 @@ private fun OnlineQueryPromptCard(
 @Composable
 private fun EmptyKnowledgeCard(
     searchQuery: String,
+    targetGrade: Int,
     isSyncing: Boolean,
     onFetchOnline: () -> Unit,
     onClearFilters: () -> Unit,
@@ -806,9 +990,9 @@ private fun EmptyKnowledgeCard(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = if (searchQuery.isNotEmpty()) {
-                    "Bạn có thể tổng hợp kiến thức \"$searchQuery\" online hoặc xóa bộ lọc."
+                    "Bạn có thể tìm \"$searchQuery\" (Lớp $targetGrade) từ các nguồn trên mạng hoặc xóa bộ lọc."
                 } else {
-                    "Thử cập nhật kiến thức online hoặc xóa bộ lọc môn học nhé."
+                    "Thử tìm & gom học liệu Lớp $targetGrade từ mạng hoặc chọn tất cả các lớp nhé."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -822,7 +1006,7 @@ private fun EmptyKnowledgeCard(
                     onClick = onFetchOnline,
                     enabled = !isSyncing,
                 ) {
-                    Text(if (searchQuery.isNotEmpty()) "Tìm & học online" else "Tải bài mới online")
+                    Text(if (searchQuery.isNotEmpty()) "Tìm trên mạng" else "Gom Lớp $targetGrade")
                 }
             }
         }
@@ -838,16 +1022,18 @@ private fun TopicDetailView(
 ) {
     BackHandler(onBack = onBack)
 
-    Box(
+    val isTvMode = rememberIsTvDevice()
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val contentMaxWidth = if (isTvMode || maxWidth >= 820.dp) 960.dp else 720.dp
         Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = contentMaxWidth)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = if (isTvMode) 24.dp else 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
@@ -871,7 +1057,11 @@ private fun TopicDetailView(
                         color = topic.subject.accentColor,
                     )
                     Text(
-                        text = topic.level.title,
+                        text = buildString {
+                            append(topic.level.title)
+                            if (topic.isAdvanced) append(" • Nâng cao")
+                            if (topic.sourceLabel.isNotBlank()) append(" • Nguồn: ${topic.sourceLabel}")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -979,6 +1169,13 @@ private fun TopicDetailView(
                         )
                     }
                 }
+            }
+
+            if (topic.sources.isNotEmpty()) {
+                WebSourcesCard(
+                    title = "Nguồn tham khảo đã tổng hợp (${topic.sources.size})",
+                    sources = topic.sources,
+                )
             }
 
             Row(

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.SchoolLevel
 import com.example.model.Subject
 import com.example.model.UnifiedFlashcard
+import com.example.ui.components.rememberIsTvDevice
+import com.example.ui.components.tvFocusHighlight
 import com.example.viewmodel.OnlineSyncState
 import com.example.viewmodel.StudyFilterState
 
@@ -80,29 +83,33 @@ fun FlashcardScreen(
     filters: StudyFilterState,
     onlineSync: OnlineSyncState,
     defaultGrade: Int,
-    onSetFilter: (SchoolLevel?, Subject?) -> Unit,
+    onSetFilter: (SchoolLevel?, Int?, Subject?) -> Unit,
     onFlipCard: () -> Unit,
     onToggleHint: () -> Unit,
     onMoveCard: (Int, Int) -> Unit,
     onMarkReviewed: (UnifiedFlashcard, Boolean, Int) -> Unit,
     onCreateCustomCard: (Subject, Int, String, String, String) -> Unit,
     onDeleteCustomCard: (String) -> Unit,
-    onSyncOnlineCards: () -> Unit,
+    onSyncOnlineCards: (Int) -> Unit,
     onClearSyncError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    val isTvMode = rememberIsTvDevice()
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val isWide = isTvMode || maxWidth >= 820.dp
+        val contentMaxWidth = if (isTvMode) 1140.dp else if (isWide) 960.dp else 700.dp
+
         Column(
             modifier = Modifier
-                .widthIn(max = 700.dp)
+                .widthIn(max = contentMaxWidth)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = if (isTvMode) 24.dp else 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
@@ -123,8 +130,9 @@ fun FlashcardScreen(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val syncGrade = filters.flashcardGradeFilter ?: defaultGrade
                     FilledTonalButton(
-                        onClick = onSyncOnlineCards,
+                        onClick = { onSyncOnlineCards(syncGrade) },
                         enabled = !onlineSync.isSyncing,
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -138,12 +146,12 @@ fun FlashcardScreen(
                         } else {
                             Icon(
                                 Icons.Rounded.CloudSync,
-                                contentDescription = "Cập nhật thẻ online",
+                                contentDescription = "Gom thẻ từ mạng",
                                 modifier = Modifier.size(18.dp),
                             )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Thêm online")
+                        Text("Gom Lớp $syncGrade")
                     }
                     Button(
                         onClick = { showCreateDialog = true },
@@ -184,7 +192,7 @@ fun FlashcardScreen(
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = onSyncOnlineCards) {
+                        TextButton(onClick = { onSyncOnlineCards(filters.flashcardGradeFilter ?: defaultGrade) }) {
                             Text("Thử lại")
                         }
                         IconButton(onClick = onClearSyncError) {
@@ -207,22 +215,49 @@ fun FlashcardScreen(
             ) {
                 FilterChip(
                     selected = filters.flashcardLevelFilter == null,
-                    onClick = { onSetFilter(null, filters.flashcardSubjectFilter) },
+                    onClick = { onSetFilter(null, null, filters.flashcardSubjectFilter) },
                     label = { Text("Mọi cấp") },
                 )
                 SchoolLevel.entries.forEach { level ->
                     val label = when (level) {
-                        SchoolLevel.CAP_1 -> "Cấp 1"
-                        SchoolLevel.CAP_2 -> "Cấp 2"
-                        SchoolLevel.CAP_3 -> "Cấp 3"
+                        SchoolLevel.CAP_1 -> "Cấp 1 (1–5)"
+                        SchoolLevel.CAP_2 -> "Cấp 2 (6–9)"
+                        SchoolLevel.CAP_3 -> "Cấp 3 (10–12)"
                     }
                     FilterChip(
                         selected = filters.flashcardLevelFilter == level,
                         onClick = {
                             val next = if (filters.flashcardLevelFilter == level) null else level
-                            onSetFilter(next, filters.flashcardSubjectFilter)
+                            onSetFilter(next, null, filters.flashcardSubjectFilter)
                         },
                         label = { Text(label) },
+                    )
+                }
+            }
+
+            // Individual Grade 1–12 filter row
+            val visibleGrades = filters.flashcardLevelFilter?.grades ?: (1..12)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = filters.flashcardGradeFilter == null,
+                    onClick = { onSetFilter(filters.flashcardLevelFilter, null, filters.flashcardSubjectFilter) },
+                    label = { Text("Tất cả lớp") },
+                )
+                visibleGrades.forEach { grade ->
+                    val selected = filters.flashcardGradeFilter == grade
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            val nextGrade = if (selected) null else grade
+                            val nextLevel = if (nextGrade != null) SchoolLevel.fromGrade(nextGrade) else filters.flashcardLevelFilter
+                            onSetFilter(nextLevel, nextGrade, filters.flashcardSubjectFilter)
+                        },
+                        label = { Text("Lớp $grade") },
                     )
                 }
             }
@@ -236,7 +271,7 @@ fun FlashcardScreen(
             ) {
                 FilterChip(
                     selected = filters.flashcardSubjectFilter == null,
-                    onClick = { onSetFilter(filters.flashcardLevelFilter, null) },
+                    onClick = { onSetFilter(filters.flashcardLevelFilter, filters.flashcardGradeFilter, null) },
                     label = { Text("Tất cả môn") },
                 )
                 Subject.entries.forEach { subject ->
@@ -245,7 +280,7 @@ fun FlashcardScreen(
                         selected = selected,
                         onClick = {
                             val next = if (selected) null else subject
-                            onSetFilter(filters.flashcardLevelFilter, next)
+                            onSetFilter(filters.flashcardLevelFilter, filters.flashcardGradeFilter, next)
                         },
                         label = { Text(subject.shortName) },
                         colors = FilterChipDefaults.filterChipColors(
@@ -292,103 +327,144 @@ fun FlashcardScreen(
                 val card = deck[safeIndex]
                 val masteredCount = deck.count { it.mastered }
 
-                // Progress indicator
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val progressSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Thẻ ${safeIndex + 1} / ${deck.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                text = "Đã thuộc $masteredCount / ${deck.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { masteredCount.toFloat() / deck.size.coerceAtLeast(1) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                        )
+                    }
+                }
+
+                val reviewActionsSection: @Composable () -> Unit = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { onMarkReviewed(card, false, deck.size) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                                    .tvFocusHighlight(shape = RoundedCornerShape(26.dp), borderWidth = 2.dp)
+                                    .testTag("flashcard_review_again_button"),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Cần ôn lại")
+                            }
+                            Button(
+                                onClick = { onMarkReviewed(card, true, deck.size) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiary,
+                                    contentColor = MaterialTheme.colorScheme.onTertiary,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                                    .tvFocusHighlight(shape = RoundedCornerShape(26.dp), borderWidth = 2.dp)
+                                    .testTag("flashcard_mastered_button"),
+                            ) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Đã nhớ")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = { onMoveCard(-1, deck.size) },
+                                modifier = Modifier
+                                    .tvFocusHighlight(shape = RoundedCornerShape(12.dp), borderWidth = 2.dp)
+                                    .testTag("flashcard_prev_button"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Thẻ trước")
+                            }
+                            TextButton(
+                                onClick = onFlipCard,
+                                modifier = Modifier.tvFocusHighlight(shape = RoundedCornerShape(12.dp), borderWidth = 2.dp),
+                            ) {
+                                Icon(Icons.Rounded.Flip, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (filters.isCardFlipped) "Xem câu hỏi" else "Lật đáp án")
+                            }
+                            TextButton(
+                                onClick = { onMoveCard(1, deck.size) },
+                                modifier = Modifier
+                                    .tvFocusHighlight(shape = RoundedCornerShape(12.dp), borderWidth = 2.dp)
+                                    .testTag("flashcard_next_button"),
+                            ) {
+                                Text("Thẻ sau")
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
+                            }
+                        }
+                    }
+                }
+
+                if (isWide) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Thẻ ${safeIndex + 1} / ${deck.size}",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Text(
-                            text = "Đã thuộc $masteredCount / ${deck.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
+                        Box(modifier = Modifier.weight(1.2f)) {
+                            FlipFlashcard(
+                                card = card,
+                                isFlipped = filters.isCardFlipped,
+                                showHint = filters.showCardHint,
+                                onFlip = onFlipCard,
+                                onToggleHint = onToggleHint,
+                                onDeleteCustom = if (card.isCustom) {
+                                    { onDeleteCustomCard(card.key) }
+                                } else null,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(0.9f),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            progressSection()
+                            reviewActionsSection()
+                        }
                     }
-                    LinearProgressIndicator(
-                        progress = { masteredCount.toFloat() / deck.size.coerceAtLeast(1) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
+                } else {
+                    progressSection()
+                    FlipFlashcard(
+                        card = card,
+                        isFlipped = filters.isCardFlipped,
+                        showHint = filters.showCardHint,
+                        onFlip = onFlipCard,
+                        onToggleHint = onToggleHint,
+                        onDeleteCustom = if (card.isCustom) {
+                            { onDeleteCustomCard(card.key) }
+                        } else null,
                     )
-                }
-
-                // Interactive 3D Flip Card
-                FlipFlashcard(
-                    card = card,
-                    isFlipped = filters.isCardFlipped,
-                    showHint = filters.showCardHint,
-                    onFlip = onFlipCard,
-                    onToggleHint = onToggleHint,
-                    onDeleteCustom = if (card.isCustom) {
-                        { onDeleteCustomCard(card.key) }
-                    } else null,
-                )
-
-                // Review actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onMarkReviewed(card, false, deck.size) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("flashcard_review_again_button"),
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Cần ôn lại")
-                    }
-                    Button(
-                        onClick = { onMarkReviewed(card, true, deck.size) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.tertiary,
-                            contentColor = MaterialTheme.colorScheme.onTertiary,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("flashcard_mastered_button"),
-                    ) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Đã nhớ")
-                    }
-                }
-
-                // Prev / Flip / Next controls
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = { onMoveCard(-1, deck.size) },
-                        modifier = Modifier.testTag("flashcard_prev_button"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Thẻ trước")
-                    }
-                    TextButton(onClick = onFlipCard) {
-                        Icon(Icons.Rounded.Flip, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (filters.isCardFlipped) "Xem câu hỏi" else "Lật đáp án")
-                    }
-                    TextButton(
-                        onClick = { onMoveCard(1, deck.size) },
-                        modifier = Modifier.testTag("flashcard_next_button"),
-                    ) {
-                        Text("Thẻ sau")
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
-                    }
+                    reviewActionsSection()
                 }
             }
 
@@ -440,6 +516,10 @@ private fun FlipFlashcard(
         modifier = Modifier
             .fillMaxWidth()
             .height(280.dp)
+            .tvFocusHighlight(
+                shape = MaterialTheme.shapes.large,
+                focusedBorderColor = card.subject.accentColor,
+            )
             .graphicsLayer {
                 rotationY = rotation
                 cameraDistance = 12f * density

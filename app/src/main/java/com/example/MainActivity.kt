@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Style
@@ -49,10 +51,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.data.CurriculumRepository
+import com.example.data.NetworkConnectivityObserver
 import com.example.data.OnlineKnowledgeService
 import com.example.data.StudyProgressRepository
 import com.example.data.local.StudyDatabase
+import com.example.model.QuizMode
+import com.example.sync.SyncScheduler
+import com.example.ui.components.NetworkStatusBadge
+import com.example.ui.components.rememberIsTvDevice
+import com.example.ui.components.tvFocusHighlight
+import com.example.ui.screens.AiResearchScreen
 import com.example.ui.screens.DailyExerciseScreen
 import com.example.ui.screens.FlashcardScreen
 import com.example.ui.screens.KnowledgeScreen
@@ -88,6 +98,10 @@ private fun MainStudyShell() {
                     progressRepo = StudyProgressRepository(db.studyDao()),
                     curriculumRepo = CurriculumRepository(),
                     onlineService = OnlineKnowledgeService(),
+                    networkObserver = NetworkConnectivityObserver(app),
+                    onScheduleBackgroundSync = { enabled, intervalHours ->
+                        SyncScheduler.scheduleContinuousSync(app, enabled, intervalHours)
+                    },
                 )
             }
         },
@@ -96,7 +110,9 @@ private fun MainStudyShell() {
     val uiState by studyViewModel.uiState.collectAsStateWithLifecycle()
     val filters by studyViewModel.filters.collectAsStateWithLifecycle()
     val onlineSync by studyViewModel.onlineSync.collectAsStateWithLifecycle()
+    val aiResearch by studyViewModel.aiResearch.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val isTvMode = rememberIsTvDevice()
 
     LaunchedEffect(filters.feedbackBanner) {
         val msg = filters.feedbackBanner
@@ -109,7 +125,7 @@ private fun MainStudyShell() {
     val tabs = MainTab.entries
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWideScreen = maxWidth >= 600.dp
+        val isWideScreen = isTvMode || maxWidth >= 600.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -142,8 +158,29 @@ private fun MainStudyShell() {
                     .padding(innerPadding),
             ) {
                 if (isWideScreen) {
-                    NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight(),
+                        header = {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                            ) {
+                                Text(
+                                    text = "HỌC TỐT",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                NetworkStatusBadge(
+                                    isOnline = onlineSync.isOnline,
+                                    connectionLabel = if (onlineSync.isOnline) "Online" else "Offline",
+                                    isSyncing = onlineSync.isSyncing,
+                                    isTvMode = isTvMode,
+                                )
+                            }
+                        },
+                    ) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         tabs.forEach { tab ->
                             val selected = filters.selectedTab == tab
                             NavigationRailItem(
@@ -156,7 +193,9 @@ private fun MainStudyShell() {
                                     )
                                 },
                                 label = { Text(tab.title) },
-                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}"),
+                                modifier = Modifier
+                                    .tvFocusHighlight(shape = RoundedCornerShape(14.dp), borderWidth = 2.dp)
+                                    .testTag("nav_rail_${tab.name.lowercase()}"),
                             )
                         }
                     }
@@ -189,18 +228,19 @@ private fun MainStudyShell() {
                                     onlineSync = onlineSync,
                                     curriculumRepo = studyViewModel.curriculumRepo,
                                     onSelectLevel = studyViewModel::selectLevel,
+                                    onSelectGrade = studyViewModel::selectGrade,
                                     onSelectSubject = studyViewModel::selectSubject,
                                     onSearchChange = studyViewModel::updateSearchQuery,
                                     onOpenTopic = studyViewModel::openTopic,
                                     onStartDailyChallenge = studyViewModel::startDailyChallenge,
-                                    onGoToFlashcards = { level, subject ->
-                                        studyViewModel.setFlashcardFilter(level, subject)
+                                    onGoToFlashcards = { level, grade, subject ->
+                                        studyViewModel.setFlashcardFilter(level, grade, subject)
                                         studyViewModel.selectTab(MainTab.FLASHCARDS)
                                     },
                                     onStartSubjectPractice = studyViewModel::startSubjectPractice,
-                                    onSyncOnline = { subject, query ->
+                                    onSyncOnline = { grade, subject, query ->
                                         studyViewModel.syncOnlineContent(
-                                            grade = state.profile.gradeLevel.toInt(),
+                                            grade = grade,
                                             subject = subject,
                                             customQuery = query,
                                         )
@@ -222,9 +262,9 @@ private fun MainStudyShell() {
                                         onMarkReviewed = studyViewModel::markFlashcardReviewed,
                                         onCreateCustomCard = studyViewModel::createCustomFlashcard,
                                         onDeleteCustomCard = studyViewModel::deleteCustomFlashcard,
-                                        onSyncOnlineCards = {
+                                        onSyncOnlineCards = { grade ->
                                             studyViewModel.syncOnlineContent(
-                                                grade = state.profile.gradeLevel.toInt(),
+                                                grade = grade,
                                                 subject = filters.flashcardSubjectFilter,
                                             )
                                         },
@@ -235,22 +275,55 @@ private fun MainStudyShell() {
                                 MainTab.DAILY_EXERCISE -> DailyExerciseScreen(
                                     profile = state.profile,
                                     dailyLogs = state.dailyLogs,
+                                    examAttempts = state.examAttempts,
                                     quizSession = filters.quizSession,
                                     onlineSync = onlineSync,
-                                    selectedLevel = filters.selectedLevel,
+                                    selectedExerciseGrade = filters.exerciseGrade,
+                                    onSelectExerciseGrade = studyViewModel::selectExerciseGrade,
                                     onStartDailyChallenge = studyViewModel::startDailyChallenge,
                                     onStartSubjectPractice = studyViewModel::startSubjectPractice,
+                                    onStartAdvancedPractice = studyViewModel::startAdvancedPractice,
+                                    onStartTimedExam = studyViewModel::startTimedExam,
                                     onGenerateOnlineQuiz = studyViewModel::generateAndStartOnlineQuiz,
+                                    onGenerateOnlineExam = studyViewModel::generateAndStartOnlineExam,
                                     onClearSyncError = studyViewModel::clearOnlineError,
                                     onSelectOption = studyViewModel::selectQuizOption,
+                                    onJumpToQuestion = studyViewModel::jumpToQuestion,
                                     onAdvanceQuiz = studyViewModel::advanceQuiz,
+                                    onSubmitTimedExam = studyViewModel::submitTimedExam,
                                     onCloseQuiz = studyViewModel::closeQuiz,
+                                )
+
+                                MainTab.AI_TUTOR -> AiResearchScreen(
+                                    defaultGrade = filters.exerciseGrade,
+                                    aiResearch = aiResearch,
+                                    onlineSync = onlineSync,
+                                    onRunResearch = studyViewModel::runAiWebResearch,
+                                    onClearError = studyViewModel::clearAiResearchError,
+                                    onPracticeGenerated = { questions, grade, subject ->
+                                        studyViewModel.startQuizFromQuestions(
+                                            title = "Bộ đề AI nâng cao • Lớp $grade",
+                                            subject = subject,
+                                            grade = grade,
+                                            mode = QuizMode.ADVANCED_PRACTICE,
+                                            questions = questions,
+                                        )
+                                    },
                                 )
 
                                 MainTab.PROGRESS -> WeeklyStatsScreen(
                                     profile = state.profile,
                                     dailyLogs = state.dailyLogs,
+                                    examAttempts = state.examAttempts,
+                                    onlineSync = onlineSync,
                                     onUpdateProfileSettings = studyViewModel::updateProfileSettings,
+                                    onUpdateAutoSync = studyViewModel::updateAutoSyncSettings,
+                                    onSyncNow = {
+                                        studyViewModel.syncOnlineContent(
+                                            grade = state.profile.gradeLevel.toInt(),
+                                            subject = null,
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -265,5 +338,6 @@ private fun tabIcon(tab: MainTab, selected: Boolean) = when (tab) {
     MainTab.KNOWLEDGE -> if (selected) Icons.AutoMirrored.Rounded.MenuBook else Icons.AutoMirrored.Outlined.MenuBook
     MainTab.FLASHCARDS -> if (selected) Icons.Rounded.Style else Icons.Outlined.Style
     MainTab.DAILY_EXERCISE -> if (selected) Icons.Rounded.Quiz else Icons.Outlined.Quiz
+    MainTab.AI_TUTOR -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
     MainTab.PROGRESS -> if (selected) Icons.Rounded.AutoGraph else Icons.Outlined.AutoGraph
 }

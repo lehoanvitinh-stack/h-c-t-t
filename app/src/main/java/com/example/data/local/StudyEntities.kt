@@ -4,13 +4,37 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.model.CurriculumFlashcard
 import com.example.model.DailyStudyLog
+import com.example.model.ExamAttempt
+import com.example.model.ExerciseDifficulty
 import com.example.model.ExerciseQuestion
 import com.example.model.FlashcardMastery
 import com.example.model.KnowledgeTopic
+import com.example.model.QuizMode
 import com.example.model.SchoolLevel
 import com.example.model.Subject
 import com.example.model.UserFlashcard
 import com.example.model.UserProfile
+import com.example.model.WebSource
+import java.util.Locale
+
+object ContentFingerprint {
+    private val leadingIndexRegex = Regex("^(?:câu|bài|chủ đề)\\s*\\d+\\s*[:.)-]?\\s*", RegexOption.IGNORE_CASE)
+    private val punctuationRegex = Regex("[\\p{Punct}\\s]+")
+
+    fun forTopic(subjectId: String, title: String): String =
+        "${subjectId.lowercase(Locale.US)}:${normalize(title)}"
+
+    fun forFlashcard(subjectId: String, front: String): String =
+        "${subjectId.lowercase(Locale.US)}:${normalize(front)}"
+
+    fun forExercise(subjectId: String, question: String): String =
+        "${subjectId.lowercase(Locale.US)}:${normalize(question)}"
+
+    fun normalize(raw: String): String {
+        val stripped = leadingIndexRegex.replace(raw.trim(), "")
+        return punctuationRegex.replace(stripped.lowercase(Locale.ROOT), " ").trim()
+    }
+}
 
 @Entity(tableName = "user_profile")
 data class UserProfileEntity(
@@ -22,6 +46,10 @@ data class UserProfileEntity(
     val totalXp: Int = 0,
     val lastOnlineSyncDate: String = "",
     val lastOnlineSyncGrade: Int = 0,
+    val autoSyncEnabled: Boolean = true,
+    val syncIntervalHours: Int = 6,
+    val lastOnlineSyncTimestampMillis: Long = 0L,
+    val lastSyncedSubjectIndex: Int = 0,
 ) {
     fun toDomain() = UserProfile(
         displayName = displayName,
@@ -29,6 +57,10 @@ data class UserProfileEntity(
         dailyGoalExercises = dailyGoalExercises.toLong(),
         currentStreak = currentStreak.toLong(),
         totalXp = totalXp.toLong(),
+        autoSyncEnabled = autoSyncEnabled,
+        syncIntervalHours = syncIntervalHours,
+        lastOnlineSyncTimestampMillis = lastOnlineSyncTimestampMillis,
+        lastSyncedSubjectIndex = lastSyncedSubjectIndex,
     )
 }
 
@@ -117,8 +149,12 @@ data class CachedTopicEntity(
     val keyPointsJoined: String,
     val example: String,
     val tip: String,
+    val sourcesJoined: String = "",
     val fetchedDateKey: String,
     val createdAtMillis: Long = System.currentTimeMillis(),
+    val isAdvanced: Boolean = false,
+    val sourceLabel: String = "",
+    val fingerprint: String = ContentFingerprint.forTopic(subjectId, title),
 ) {
     fun toDomain(): KnowledgeTopic {
         val level = SchoolLevel.fromGrade(grade)
@@ -133,6 +169,9 @@ data class CachedTopicEntity(
             keyPoints = keyPointsJoined.split("\n").filter { it.isNotBlank() },
             example = example,
             tip = tip,
+            sources = decodeWebSources(sourcesJoined),
+            isAdvanced = isAdvanced,
+            sourceLabel = sourceLabel,
         )
     }
 }
@@ -147,6 +186,7 @@ data class CachedFlashcardEntity(
     val hint: String,
     val fetchedDateKey: String,
     val createdAtMillis: Long = System.currentTimeMillis(),
+    val fingerprint: String = ContentFingerprint.forFlashcard(subjectId, front),
 ) {
     fun toDomain(): CurriculumFlashcard = CurriculumFlashcard(
         id = id,
@@ -168,8 +208,12 @@ data class CachedExerciseEntity(
     val optionsJoined: String,
     val correctIndex: Int,
     val explanation: String,
+    val sourcesJoined: String = "",
     val fetchedDateKey: String,
     val createdAtMillis: Long = System.currentTimeMillis(),
+    val difficulty: String = ExerciseDifficulty.STANDARD.id,
+    val sourceLabel: String = "",
+    val fingerprint: String = ContentFingerprint.forExercise(subjectId, question),
 ) {
     fun toDomain(): ExerciseQuestion = ExerciseQuestion(
         id = id,
@@ -180,5 +224,47 @@ data class CachedExerciseEntity(
         options = optionsJoined.split("\u001F").filter { it.isNotEmpty() },
         correctIndex = correctIndex,
         explanation = explanation,
+        sources = decodeWebSources(sourcesJoined),
+        difficulty = ExerciseDifficulty.fromId(difficulty),
+        sourceLabel = sourceLabel,
     )
 }
+
+@Entity(tableName = "exam_attempts")
+data class ExamAttemptEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val examType: String,
+    val subjectId: String?,
+    val grade: Int,
+    val correctCount: Int,
+    val totalCount: Int,
+    val scoreTen: Double,
+    val durationSeconds: Int,
+    val completedAtMillis: Long = System.currentTimeMillis(),
+) {
+    fun toDomain(): ExamAttempt = ExamAttempt(
+        id = id,
+        examMode = QuizMode.fromId(examType),
+        subjectId = subjectId,
+        grade = grade,
+        correctCount = correctCount,
+        totalCount = totalCount,
+        scoreTen = scoreTen,
+        durationSeconds = durationSeconds,
+        completedAtMillis = completedAtMillis,
+    )
+}
+
+fun encodeWebSources(sources: List<WebSource>): String =
+    sources.joinToString("\u001D") { "${it.title.replace("\u001E", " ")}\u001E${it.url}" }
+
+fun decodeWebSources(joined: String): List<WebSource> =
+    joined.split("\u001D")
+        .mapNotNull { item ->
+            val parts = item.split("\u001E")
+            if (parts.size >= 2 && parts[1].startsWith("http")) {
+                WebSource(title = parts[0].ifBlank { parts[1] }, url = parts[1])
+            } else {
+                null
+            }
+        }

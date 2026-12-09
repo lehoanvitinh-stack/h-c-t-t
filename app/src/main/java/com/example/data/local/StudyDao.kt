@@ -67,4 +67,34 @@ interface StudyDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCachedExercises(exercises: List<CachedExerciseEntity>)
+
+    @Query("SELECT fingerprint FROM cached_topics WHERE fingerprint != ''")
+    suspend fun getCachedTopicFingerprints(): List<String>
+
+    @Query("SELECT * FROM cached_topics")
+    suspend fun getAllCachedTopicsOnce(): List<CachedTopicEntity>
+
+    @Query("SELECT fingerprint FROM cached_flashcards WHERE fingerprint != ''")
+    suspend fun getCachedFlashcardFingerprints(): List<String>
+
+    @Query("SELECT * FROM cached_flashcards")
+    suspend fun getAllCachedFlashcardsOnce(): List<CachedFlashcardEntity>
+
+    @Query("SELECT fingerprint FROM cached_exercises WHERE fingerprint != ''")
+    suspend fun getCachedExerciseFingerprints(): List<String>
+
+    @Query("SELECT * FROM cached_exercises")
+    suspend fun getAllCachedExercisesOnce(): List<CachedExerciseEntity>
+
+    @Query("SELECT question FROM cached_exercises WHERE grade = :grade ORDER BY createdAtMillis DESC LIMIT 20")
+    suspend fun getRecentQuestionsForGrade(grade: Int): List<String>
+
+    @Query("SELECT title FROM cached_topics WHERE grade = :grade ORDER BY createdAtMillis DESC LIMIT 15")
+    suspend fun getRecentTopicTitlesForGrade(grade: Int): List<String>
+
+    @Query("SELECT * FROM exam_attempts ORDER BY completedAtMillis DESC")
+    fun observeExamAttempts(): Flow<List<ExamAttemptEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExamAttempt(attempt: ExamAttemptEntity)
 }

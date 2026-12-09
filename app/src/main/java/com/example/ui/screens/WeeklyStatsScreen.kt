@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Settings
@@ -37,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,8 +64,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.CurriculumRepository
 import com.example.model.DailyStudyLog
+import com.example.model.ExamAttempt
 import com.example.model.Subject
 import com.example.model.UserProfile
+import com.example.ui.components.NetworkStatusBadge
+import com.example.ui.components.rememberIsTvDevice
+import com.example.ui.components.tvFocusHighlight
+import com.example.viewmodel.OnlineSyncState
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class WeeklyMetric(val label: String) {
@@ -75,7 +84,11 @@ private enum class WeeklyMetric(val label: String) {
 fun WeeklyStatsScreen(
     profile: UserProfile,
     dailyLogs: List<DailyStudyLog>,
+    examAttempts: List<ExamAttempt>,
+    onlineSync: OnlineSyncState,
     onUpdateProfileSettings: (String, Int, Int) -> Unit,
+    onUpdateAutoSync: (Boolean, Int) -> Unit,
+    onSyncNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedMetric by remember { mutableStateOf(WeeklyMetric.MINUTES) }
@@ -103,16 +116,20 @@ fun WeeklyStatsScreen(
     }
     val maxSubjectCount = (subjectTotals.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
 
-    Box(
+    val isTvMode = rememberIsTvDevice()
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val isWide = isTvMode || maxWidth >= 820.dp
+        val contentMaxWidth = if (isTvMode) 1180.dp else if (isWide) 980.dp else 720.dp
+
         Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = contentMaxWidth)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = if (isTvMode) 24.dp else 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
@@ -169,9 +186,222 @@ fun WeeklyStatsScreen(
                 )
             }
 
-            // 7-day bar chart card
+            val chartCard: @Composable (Modifier) -> Unit = { cardMod ->
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = cardMod,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BarChart,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Hoạt động 7 ngày qua",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                            val totalSelected = when (selectedMetric) {
+                                WeeklyMetric.MINUTES -> "$totalMinutesWeek phút"
+                                WeeklyMetric.EXERCISES -> "$totalExercisesWeek bài"
+                                WeeklyMetric.FLASHCARDS -> "$totalCardsWeek thẻ"
+                            }
+                            Text(
+                                text = totalSelected,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WeeklyMetric.entries.forEach { metric ->
+                                FilterChip(
+                                    selected = selectedMetric == metric,
+                                    onClick = { selectedMetric = metric },
+                                    label = { Text(metric.label) },
+                                    modifier = Modifier
+                                        .tvFocusHighlight(shape = RoundedCornerShape(10.dp), borderWidth = 2.dp)
+                                        .testTag("metric_chip_${metric.name.lowercase()}"),
+                                )
+                            }
+                        }
+
+                        val values = weekLogs.map { (_, _, log) ->
+                            when (selectedMetric) {
+                                WeeklyMetric.MINUTES -> (log?.studyMinutes ?: 0L).toInt()
+                                WeeklyMetric.EXERCISES -> (log?.exercisesCompleted ?: 0L).toInt()
+                                WeeklyMetric.FLASHCARDS -> (log?.flashcardsReviewed ?: 0L).toInt()
+                            }
+                        }
+
+                        if (values.all { it == 0 }) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Tuần này chưa có hoạt động nào.\nHãy làm 1 bài tập hoặc ôn Flashcard để bắt đầu vẽ biểu đồ nhé!",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            }
+                        } else {
+                            WeeklyBarChart(
+                                labels = weekLogs.map { it.second },
+                                values = values,
+                                barColor = MaterialTheme.colorScheme.primary,
+                                barSecondaryColor = MaterialTheme.colorScheme.tertiary,
+                                gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            val subjectBreakdownCard: @Composable (Modifier) -> Unit = { cardMod ->
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = cardMod,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = "Mức độ ôn luyện theo 7 môn",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        subjectTotals.forEach { (subject, count) ->
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = subject.icon,
+                                            contentDescription = null,
+                                            tint = subject.accentColor,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = subject.fullName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                    Text(
+                                        text = "$count lượt",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (count.toFloat() / maxSubjectCount).coerceIn(0f, 1f) },
+                                    color = subject.accentColor,
+                                    trackColor = subject.accentColor.copy(alpha = 0.14f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    chartCard(Modifier.weight(1f))
+                    subjectBreakdownCard(Modifier.weight(1f))
+                }
+            } else {
+                chartCard(Modifier.fillMaxWidth())
+                subjectBreakdownCard(Modifier.fillMaxWidth())
+            }
+
+            if (examAttempts.isNotEmpty()) {
+                val avgScore = examAttempts.map { it.scoreTen }.average()
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Kết quả kiểm tra 15p & 45p",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = String.format(Locale.US, "TB: %.1f/10", avgScore),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        examAttempts.take(4).forEach { attempt ->
+                            val subjLabel = attempt.subjectId?.let { Subject.fromId(it).shortName } ?: "Tổng hợp"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "${attempt.examMode.label} • $subjLabel L${attempt.grade}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "%.1f đ (%d/%d)",
+                                        attempt.scoreTen,
+                                        attempt.correctCount,
+                                        attempt.totalCount,
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Continuous Internet Auto-Sync Card
             Card(
-                shape = MaterialTheme.shapes.large,
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -184,126 +414,86 @@ fun WeeklyStatsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.BarChart,
+                                imageVector = Icons.Rounded.CloudSync,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Hoạt động 7 ngày qua",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                        val totalSelected = when (selectedMetric) {
-                            WeeklyMetric.MINUTES -> "$totalMinutesWeek phút"
-                            WeeklyMetric.EXERCISES -> "$totalExercisesWeek bài"
-                            WeeklyMetric.FLASHCARDS -> "$totalCardsWeek thẻ"
-                        }
-                        Text(
-                            text = totalSelected,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WeeklyMetric.entries.forEach { metric ->
-                            FilterChip(
-                                selected = selectedMetric == metric,
-                                onClick = { selectedMetric = metric },
-                                label = { Text(metric.label) },
-                                modifier = Modifier.testTag("metric_chip_${metric.name.lowercase()}"),
-                            )
-                        }
-                    }
-
-                    val values = weekLogs.map { (_, _, log) ->
-                        when (selectedMetric) {
-                            WeeklyMetric.MINUTES -> (log?.studyMinutes ?: 0L).toInt()
-                            WeeklyMetric.EXERCISES -> (log?.exercisesCompleted ?: 0L).toInt()
-                            WeeklyMetric.FLASHCARDS -> (log?.flashcardsReviewed ?: 0L).toInt()
-                        }
-                    }
-
-                    if (values.all { it == 0 }) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(140.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Tuần này chưa có hoạt động nào.\nHãy làm 1 bài tập hoặc ôn Flashcard để bắt đầu vẽ biểu đồ nhé!",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(16.dp),
-                            )
-                        }
-                    } else {
-                        WeeklyBarChart(
-                            labels = weekLogs.map { it.second },
-                            values = values,
-                            barColor = MaterialTheme.colorScheme.primary,
-                            barSecondaryColor = MaterialTheme.colorScheme.tertiary,
-                            gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                        )
-                    }
-                }
-            }
-
-            // Subject breakdown
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "Mức độ ôn luyện theo 7 môn",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    subjectTotals.forEach { (subject, count) ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = subject.icon,
-                                        contentDescription = null,
-                                        tint = subject.accentColor,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = subject.fullName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
+                            Column {
                                 Text(
-                                    text = "$count lượt",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "Cập nhật Internet liên tục",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = if (onlineSync.formattedLastSyncTime().isNotBlank()) {
+                                        "Lần cuối: ${onlineSync.formattedLastSyncTime()}"
+                                    } else {
+                                        "Tự động tải kiến thức & bài tập mới khi có mạng"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            LinearProgressIndicator(
-                                progress = { (count.toFloat() / maxSubjectCount).coerceIn(0f, 1f) },
-                                color = subject.accentColor,
-                                trackColor = subject.accentColor.copy(alpha = 0.14f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(7.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
+                        }
+                        Switch(
+                            checked = onlineSync.autoSyncEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateAutoSync(enabled, onlineSync.syncIntervalHours)
+                            },
+                            modifier = Modifier.testTag("auto_sync_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NetworkStatusBadge(
+                            isOnline = onlineSync.isOnline,
+                            connectionLabel = onlineSync.connectionLabel,
+                            isSyncing = onlineSync.isSyncing,
+                            isTvMode = isTvMode,
+                        )
+                        OutlinedButton(
+                            onClick = onSyncNow,
+                            enabled = !onlineSync.isSyncing,
+                            modifier = Modifier
+                                .tvFocusHighlight(shape = RoundedCornerShape(12.dp), borderWidth = 2.dp)
+                                .testTag("stats_sync_now_button"),
+                        ) {
+                            Text(if (onlineSync.isSyncing) "Đang đồng bộ..." else "Cập nhật ngay")
+                        }
+                    }
+
+                    if (onlineSync.autoSyncEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Chu kỳ:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            listOf(1, 3, 6, 12).forEach { hours ->
+                                FilterChip(
+                                    selected = onlineSync.syncIntervalHours == hours,
+                                    onClick = { onUpdateAutoSync(true, hours) },
+                                    label = { Text("Mỗi ${hours}h") },
+                                    modifier = Modifier
+                                        .tvFocusHighlight(shape = RoundedCornerShape(10.dp), borderWidth = 2.dp)
+                                        .testTag("sync_interval_${hours}h"),
+                                )
+                            }
                         }
                     }
                 }

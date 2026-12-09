@@ -108,6 +108,45 @@ enum class Subject(
     }
 }
 
+enum class ExerciseDifficulty(
+    val id: String,
+    val label: String,
+) {
+    STANDARD("standard", "Cơ bản"),
+    ADVANCED("advanced", "Nâng cao");
+
+    companion object {
+        fun fromId(id: String?): ExerciseDifficulty =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
+    }
+}
+
+enum class QuizMode(
+    val id: String,
+    val label: String,
+    val durationMinutes: Int,
+    val targetQuestionCount: Int,
+) {
+    DAILY_CHALLENGE("daily", "Thử thách hằng ngày", 0, 5),
+    SUBJECT_PRACTICE("practice", "Luyện tập theo môn", 0, 8),
+    ADVANCED_PRACTICE("advanced", "Bài tập nâng cao", 0, 8),
+    EXAM_15_MIN("exam_15", "Kiểm tra 15 phút", 15, 10),
+    EXAM_45_MIN("exam_45", "Kiểm tra 45 phút (1 tiết)", 45, 25);
+
+    val isTimedExam: Boolean
+        get() = durationMinutes > 0
+
+    companion object {
+        fun fromId(id: String?): QuizMode =
+            entries.firstOrNull { it.id == id } ?: DAILY_CHALLENGE
+    }
+}
+
+data class WebSource(
+    val title: String,
+    val url: String,
+)
+
 data class KnowledgeTopic(
     val id: String,
     val subject: Subject,
@@ -119,6 +158,9 @@ data class KnowledgeTopic(
     val keyPoints: List<String>,
     val example: String,
     val tip: String,
+    val sources: List<WebSource> = emptyList(),
+    val isAdvanced: Boolean = false,
+    val sourceLabel: String = "",
 )
 
 data class CurriculumFlashcard(
@@ -140,6 +182,34 @@ data class ExerciseQuestion(
     val options: List<String>,
     val correctIndex: Int,
     val explanation: String,
+    val sources: List<WebSource> = emptyList(),
+    val difficulty: ExerciseDifficulty = ExerciseDifficulty.STANDARD,
+    val sourceLabel: String = "",
+)
+
+data class ExamAttempt(
+    val id: Long = 0L,
+    val examMode: QuizMode,
+    val subjectId: String?,
+    val grade: Int,
+    val correctCount: Int,
+    val totalCount: Int,
+    val scoreTen: Double,
+    val durationSeconds: Int,
+    val completedAtMillis: Long,
+)
+
+data class AiResearchNote(
+    val id: String,
+    val query: String,
+    val grade: Int,
+    val subject: Subject?,
+    val answerText: String,
+    val sources: List<WebSource> = emptyList(),
+    val searchQueries: List<String> = emptyList(),
+    val topicsCreated: Int = 0,
+    val exercisesCreated: Int = 0,
+    val createdAtMillis: Long = System.currentTimeMillis(),
 )
 
 data class UnifiedFlashcard(
@@ -160,6 +230,10 @@ data class UserProfile(
     val dailyGoalExercises: Long = 5L,
     val currentStreak: Long = 0L,
     val totalXp: Long = 0L,
+    val autoSyncEnabled: Boolean = true,
+    val syncIntervalHours: Int = 6,
+    val lastOnlineSyncTimestampMillis: Long = 0L,
+    val lastSyncedSubjectIndex: Int = 0,
 )
 
 data class DailyStudyLog(
