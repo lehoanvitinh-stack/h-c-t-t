@@ -1,0 +1,6 @@
+{
+  "name": "Học Tốt",
+  "description": "Ứng dụng tổng hợp kiến thức Toán, Lý, Hóa, Tiếng Anh, Văn, Sử, Địa từ cấp 1 đến cấp 3 tích hợp flashcard, bài tập hằng ngày và thống kê tiến độ học tập hằng tuần.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

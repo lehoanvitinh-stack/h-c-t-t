@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Student profile and learning preferences including grade level, daily goal, streak, and total XP.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the student." },
+        "displayName": { "type": "string", "description": "Student display name." },
+        "gradeLevel": { "type": "integer", "description": "Selected grade level from 1 to 12." },
+        "dailyGoalExercises": { "type": "integer", "description": "Daily target number of exercises (1 to 30)." },
+        "currentStreak": { "type": "integer", "description": "Current consecutive active study days." },
+        "totalXp": { "type": "integer", "description": "Accumulated learning experience points." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "gradeLevel", "dailyGoalExercises", "currentStreak", "totalXp", "createdAt", "updatedAt"]
+    },
+    "DailyStudyLog": {
+      "title": "DailyStudyLog",
+      "description": "Daily aggregated study activity for weekly progress statistics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "dateKey": { "type": "string", "description": "ISO date key YYYY-MM-DD." },
+        "exercisesCompleted": { "type": "integer", "description": "Completed exercise count for the day." },
+        "correctAnswers": { "type": "integer", "description": "Correct answers count for the day." },
+        "totalQuestions": { "type": "integer", "description": "Total questions answered for the day." },
+        "flashcardsReviewed": { "type": "integer", "description": "Flashcards reviewed for the day." },
+        "studyMinutes": { "type": "integer", "description": "Estimated study minutes for the day." },
+        "mathCount": { "type": "integer", "description": "Math activities completed today." },
+        "physicsCount": { "type": "integer", "description": "Physics activities completed today." },
+        "chemistryCount": { "type": "integer", "description": "Chemistry activities completed today." },
+        "englishCount": { "type": "integer", "description": "English activities completed today." },
+        "literatureCount": { "type": "integer", "description": "Literature activities completed today." },
+        "historyCount": { "type": "integer", "description": "History activities completed today." },
+        "geographyCount": { "type": "integer", "description": "Geography activities completed today." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "dateKey", "exercisesCompleted", "correctAnswers", "totalQuestions",
+        "flashcardsReviewed", "studyMinutes", "mathCount", "physicsCount",
+        "chemistryCount", "englishCount", "literatureCount", "historyCount",
+        "geographyCount", "createdAt", "updatedAt"
+      ]
+    },
+    "UserFlashcard": {
+      "title": "UserFlashcard",
+      "description": "Student-created custom flashcard for any subject and grade 1-12.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "subjectId": { "type": "string", "enum": ["math", "physics", "chemistry", "english", "literature", "history", "geography"] },
+        "grade": { "type": "integer", "description": "Grade level 1 to 12." },
+        "front": { "type": "string", "description": "Question or concept on front of card." },
+        "back": { "type": "string", "description": "Answer or formula on back of card." },
+        "hint": { "type": "string", "description": "Optional study hint." },
+        "mastered": { "type": "boolean", "description": "Whether student mastered this card." },
+        "reviewCount": { "type": "integer", "description": "Number of times reviewed." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "subjectId", "grade", "front", "back", "hint", "mastered", "reviewCount", "createdAt", "updatedAt"]
+    },
+    "FlashcardMastery": {
+      "title": "FlashcardMastery",
+      "description": "Mastery status for built-in curriculum flashcards.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "cardKey": { "type": "string", "description": "Built-in flashcard identifier." },
+        "subjectId": { "type": "string", "enum": ["math", "physics", "chemistry", "english", "literature", "history", "geography"] },
+        "grade": { "type": "integer", "description": "Grade level 1 to 12." },
+        "mastered": { "type": "boolean", "description": "Mastery status." },
+        "reviewCount": { "type": "integer", "description": "Review counter." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "cardKey", "subjectId", "grade", "mastered", "reviewCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Student profile and preferences."
+    },
+    "/users/{userId}/dailyProgress/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyStudyLog" },
+      "description": "Daily aggregated study log per date YYYY-MM-DD."
+    },
+    "/users/{userId}/customFlashcards/{cardId}": {
+      "schema": { "$ref": "#/entities/UserFlashcard" },
+      "description": "Student custom flashcards."
+    },
+    "/users/{userId}/cardProgress/{cardKey}": {
+      "schema": { "$ref": "#/entities/FlashcardMastery" },
+      "description": "Mastery progress for curriculum flashcards."
+    }
+  }
+}
