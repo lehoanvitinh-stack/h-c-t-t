@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.model.ExerciseDifficulty
+import com.example.ui.components.FormattedStudyText
 import com.example.ui.components.WebSourcesCard
 import com.example.ui.components.rememberIsTvDevice
 import com.example.ui.components.tvFocusHighlight
@@ -311,9 +312,10 @@ fun ActiveQuizView(
                         }
                     }
 
-                    Text(
+                    FormattedStudyText(
                         text = question.question,
                         style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -442,9 +444,10 @@ fun ActiveQuizView(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
+                                FormattedStudyText(
                                     text = question.explanation,
                                     style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }

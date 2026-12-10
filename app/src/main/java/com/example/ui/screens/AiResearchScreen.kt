@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,10 +55,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AiResearchNote
 import com.example.model.ExerciseQuestion
 import com.example.model.Subject
+import com.example.ui.components.FormattedStudyText
 import com.example.ui.components.NetworkStatusBadge
 import com.example.ui.components.WebSourcesCard
 import com.example.ui.components.rememberIsTvDevice
@@ -284,7 +287,7 @@ fun AiResearchScreen(
                             enabled = !aiResearch.isSearching,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp)
+                                .heightIn(min = 52.dp)
                                 .tvFocusHighlight(shape = RoundedCornerShape(26.dp), borderWidth = 2.dp)
                                 .testTag("ai_research_submit_button"),
                         ) {
@@ -295,7 +298,11 @@ fun AiResearchScreen(
                                     color = MaterialTheme.colorScheme.onPrimary,
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(aiResearch.statusMessage ?: "AI đang tìm kiếm...")
+                                Text(
+                                    text = aiResearch.statusMessage ?: "AI đang tìm kiếm...",
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             } else {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -500,13 +507,13 @@ private fun AiResearchNoteCard(note: AiResearchNote) {
                 )
             }
 
-            Text(
+            FormattedStudyText(
                 text = note.query,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
             )
 
-            Text(
+            FormattedStudyText(
                 text = note.answerText,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,

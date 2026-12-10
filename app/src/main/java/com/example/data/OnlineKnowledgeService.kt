@@ -9,6 +9,7 @@ import com.example.data.local.encodeWebSources
 import com.example.model.ExerciseDifficulty
 import com.example.model.Subject
 import com.example.model.WebSource
+import com.example.ui.components.StudyTextFormatter
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -505,7 +506,11 @@ class OnlineKnowledgeService {
             Hãy tìm kiếm trên Google từ nhiều nguồn giáo dục uy tín ($cluster, SGK GDPT 2018, đề thi HSG & tài liệu cập nhật mới) về yêu cầu sau:
             "$cleanQuery"
 
-            Hãy trình bày rõ ràng bằng tiếng Việt:
+            QUY TẮC TRÌNH BÀY (RẤT QUAN TRỌNG):
+            - Viết tiếng Việt chuẩn dấu Unicode UTF-8.
+            - KHÔNG dùng cú pháp LaTeX ($...$, \frac, \sqrt, \Rightarrow, \le, \ge) hay khối mã code. Hãy viết ký hiệu toán/hóa trực tiếp bằng ký tự phổ thông đẹp mắt (ví dụ: x², √x, Δ = b² − 4ac, ≤, ≥, ≠, ±, ×, ÷, →, ⇒, H₂O, CO₂).
+
+            Hãy trình bày rõ ràng, dễ đọc cho học sinh:
             1. Tóm tắt kiến thức mới / phương pháp giải trọng tâm và lưu ý dễ sai.
             2. Một ví dụ nâng cao có hướng dẫn giải từng bước.
             3. Tổng hợp 2 chuyên đề ngắn và 6 câu hỏi trắc nghiệm nâng cao MỚI (kèm 4 đáp án A/B/C/D, đáp án đúng và lời giải chi tiết).
@@ -513,22 +518,21 @@ class OnlineKnowledgeService {
         """.trimIndent()
 
         val grounded = tryWebGroundedSearch(researchPrompt)
-        val aiAnswerText = if (grounded != null && grounded.text.isNotBlank()) {
+        val rawAnswerText = if (grounded != null && grounded.text.isNotBlank()) {
             grounded.text.trim()
         } else {
             onStageProgress("AI đang biên soạn phân tích chi tiết...")
             val fallbackAnswerPrompt = """
                 Hãy giải đáp chi tiết và cập nhật kiến thức mới cho học sinh Lớp $safeGrade ($subjectScope) về yêu cầu:
                 "$cleanQuery"
+                Viết bằng tiếng Việt chuẩn Unicode, dùng ký hiệu toán học phổ thông (x², √x, ≤, ≥, ≠, ⇒, H₂O), KHÔNG dùng LaTeX ($...$, \frac, \sqrt).
                 Gồm: (1) Trọng tâm lý thuyết & công thức mới, (2) Phương pháp giải nhanh & bẫy thường gặp, (3) Ví dụ nâng cao giải chi tiết từng bước.
             """.trimIndent()
             val (directAnswer, _) = runWithFallback(
-                primary = structuredPrimaryModel.let {
-                    Firebase.ai.generativeModel(
-                        modelName = "gemini-4-hydrogen",
-                        generationConfig = searchConfig(ThinkingLevel.LOW),
-                    )
-                },
+                primary = Firebase.ai.generativeModel(
+                    modelName = "gemini-4-hydrogen",
+                    generationConfig = searchConfig(ThinkingLevel.LOW),
+                ),
                 fallback = Firebase.ai.generativeModel(
                     modelName = "gemini-3.5-flash-lite",
                     generationConfig = searchConfig(ThinkingLevel.MINIMAL),
@@ -540,6 +544,7 @@ class OnlineKnowledgeService {
             }
             directAnswer.trim()
         }
+        val aiAnswerText = StudyTextFormatter.cleanStudyMarkup(rawAnswerText)
 
         onStageProgress("AI đang chuyển hóa thành kiến thức & bài tập nâng cao không trùng...")
         val diffLabel = if (includeAdvancedExercises) ExerciseDifficulty.ADVANCED else ExerciseDifficulty.STANDARD
@@ -632,16 +637,17 @@ class OnlineKnowledgeService {
                     val obj = topicsArr.optJSONObject(i) ?: continue
                     val subjectId = Subject.fromId(obj.optString("subjectId", Subject.MATH.id)).id
                     val grade = obj.optInt("grade", fallbackGrade).coerceIn(1, 12)
-                    val title = obj.optString("title").trim()
-                    val summary = obj.optString("summary").trim()
+                    val title = StudyTextFormatter.cleanPlainStudyText(obj.optString("title"))
+                    val summary = StudyTextFormatter.cleanPlainStudyText(obj.optString("summary"))
                     if (title.isEmpty() || summary.isEmpty()) continue
                     val isAdvanced = obj.optBoolean("isAdvanced", defaultDifficulty == ExerciseDifficulty.ADVANCED)
-                    val sourceName = obj.optString("sourceName").trim().ifBlank { defaultSourceLabel }
+                    val sourceName = StudyTextFormatter.cleanPlainStudyText(obj.optString("sourceName"))
+                        .ifBlank { defaultSourceLabel }
                     val pointsArr = obj.optJSONArray("keyPoints")
                     val points = buildList {
                         if (pointsArr != null) {
                             for (j in 0 until pointsArr.length()) {
-                                val p = pointsArr.optString(j).trim()
+                                val p = StudyTextFormatter.cleanPlainStudyText(pointsArr.optString(j))
                                 if (p.isNotEmpty()) add(p)
                             }
                         }
@@ -655,8 +661,8 @@ class OnlineKnowledgeService {
                             title = title,
                             summary = summary,
                             keyPointsJoined = points.joinToString("\n"),
-                            example = obj.optString("example").trim(),
-                            tip = obj.optString("tip").trim(),
+                            example = StudyTextFormatter.cleanPlainStudyText(obj.optString("example")),
+                            tip = StudyTextFormatter.cleanPlainStudyText(obj.optString("tip")),
                             sourcesJoined = encodedSources,
                             fetchedDateKey = dateKey,
                             createdAtMillis = now - i,
@@ -676,8 +682,8 @@ class OnlineKnowledgeService {
                     val obj = cardsArr.optJSONObject(i) ?: continue
                     val subjectId = Subject.fromId(obj.optString("subjectId", Subject.MATH.id)).id
                     val grade = obj.optInt("grade", fallbackGrade).coerceIn(1, 12)
-                    val front = obj.optString("front").trim()
-                    val back = obj.optString("back").trim()
+                    val front = StudyTextFormatter.cleanPlainStudyText(obj.optString("front"))
+                    val back = StudyTextFormatter.cleanPlainStudyText(obj.optString("back"))
                     if (front.isEmpty() || back.isEmpty()) continue
                     add(
                         CachedFlashcardEntity(
@@ -686,7 +692,7 @@ class OnlineKnowledgeService {
                             grade = grade,
                             front = front,
                             back = back,
-                            hint = obj.optString("hint").trim(),
+                            hint = StudyTextFormatter.cleanPlainStudyText(obj.optString("hint")),
                             fetchedDateKey = dateKey,
                             createdAtMillis = now - i,
                             fingerprint = ContentFingerprint.forFlashcard(subjectId, front),
@@ -703,11 +709,11 @@ class OnlineKnowledgeService {
                     val obj = exArr.optJSONObject(i) ?: continue
                     val subjectId = Subject.fromId(obj.optString("subjectId", Subject.MATH.id)).id
                     val grade = obj.optInt("grade", fallbackGrade).coerceIn(1, 12)
-                    val question = obj.optString("question").trim()
+                    val question = StudyTextFormatter.cleanPlainStudyText(obj.optString("question"))
                     val optsArr = obj.optJSONArray("options") ?: continue
                     val options = buildList {
                         for (j in 0 until optsArr.length()) {
-                            val opt = optsArr.optString(j).trim()
+                            val opt = StudyTextFormatter.cleanPlainStudyText(optsArr.optString(j))
                             if (opt.isNotEmpty()) add(opt)
                         }
                     }
@@ -716,7 +722,8 @@ class OnlineKnowledgeService {
                     val parsedDifficulty = ExerciseDifficulty.fromId(
                         obj.optString("difficulty", defaultDifficulty.id).ifBlank { defaultDifficulty.id }
                     )
-                    val sourceName = obj.optString("sourceName").trim().ifBlank { defaultSourceLabel }
+                    val sourceName = StudyTextFormatter.cleanPlainStudyText(obj.optString("sourceName"))
+                        .ifBlank { defaultSourceLabel }
                     add(
                         CachedExerciseEntity(
                             id = "online_ex_${dateKey}_${batchSuffix}_$i",
@@ -725,7 +732,7 @@ class OnlineKnowledgeService {
                             question = question,
                             optionsJoined = options.joinToString("\u001F"),
                             correctIndex = correctIdx,
-                            explanation = obj.optString("explanation").trim(),
+                            explanation = StudyTextFormatter.cleanPlainStudyText(obj.optString("explanation")),
                             sourcesJoined = encodedSources,
                             fetchedDateKey = dateKey,
                             createdAtMillis = now - i,
